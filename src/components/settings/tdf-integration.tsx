@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RefreshCw, CheckCircle2, AlertCircle } from "lucide-react";
+import { toast } from "sonner";
 import { OverlayLoader } from "@/components/ui/overlay-loader";
 
 export function TdfIntegration() {
@@ -32,18 +33,25 @@ export function TdfIntegration() {
   }, [settings]);
 
   const handleSave = () => {
-    updateSettings.mutate(formData);
+    updateSettings.mutate(formData, {
+      onSuccess: () => toast.success("Custom Donation Plugin settings saved"),
+      onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to save settings"),
+    });
   };
 
   const handleSync = () => {
-    manualSync.mutate();
+    manualSync.mutate(undefined, {
+      onSuccess: () => toast.success("Donation sync completed"),
+      onError: (err) => toast.error(err instanceof Error ? err.message : "Sync failed"),
+    });
   };
 
   if (isLoading) {
     return <Skeleton className="h-[400px] w-full rounded-2xl" />;
   }
 
-  const isConnected = !!settings?.tdfApiKey && !!settings?.hasTdfWebhookSecret;
+  const canSync = !!settings?.tdfApiKey && !!settings?.wcBaseUrl;
+  const isConnected = canSync && !!settings?.hasTdfWebhookSecret;
 
   return (
     <Card className="border-none shadow-sm rounded-2xl bg-white mt-6">
@@ -68,14 +76,14 @@ export function TdfIntegration() {
           )}
         </div>
       </CardHeader>
-      
+
       <CardContent className="space-y-6">
         <div className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="tdfApiKey">REST API Key</Label>
-            <Input 
-              id="tdfApiKey" 
-              placeholder="Enter your X-TDF-Api-Key" 
+            <Input
+              id="tdfApiKey"
+              placeholder="Enter your X-TDF-Api-Key"
               value={formData.tdfApiKey}
               onChange={(e) => setFormData(prev => ({ ...prev, tdfApiKey: e.target.value }))}
               className="bg-muted/50 border-none rounded-xl"
@@ -92,7 +100,7 @@ export function TdfIntegration() {
               <div className="space-y-2">
                 <Label>Webhook Delivery URL</Label>
                 <div className="flex gap-2">
-                  <Input 
+                  <Input
                     readOnly
                     value={typeof window !== 'undefined' ? `${window.location.origin}/api/webhooks/tdf/${settings?.orgId}` : ''}
                     className="bg-muted/50 border-none rounded-xl font-mono text-xs"
@@ -111,10 +119,10 @@ export function TdfIntegration() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="tdfWebhookSecret">Webhook Secret</Label>
-                <Input 
-                  id="tdfWebhookSecret" 
+                <Input
+                  id="tdfWebhookSecret"
                   type="password"
-                  placeholder={settings?.hasTdfWebhookSecret ? "••••••••••••••••" : "Enter the webhook secret..."} 
+                  placeholder={settings?.hasTdfWebhookSecret ? "••••••••••••••••" : "Enter the webhook secret..."}
                   value={formData.tdfWebhookSecret}
                   onChange={(e) => setFormData(prev => ({ ...prev, tdfWebhookSecret: e.target.value }))}
                   className="bg-muted/50 border-none rounded-xl"
@@ -124,7 +132,7 @@ export function TdfIntegration() {
           </div>
         </div>
 
-        {isConnected && (
+        {canSync && (
           <div className="bg-muted/30 p-4 rounded-xl flex items-center justify-between">
             <div className="flex flex-col">
               <span className="text-sm font-medium text-foreground">Manual Data Sync</span>
@@ -132,8 +140,8 @@ export function TdfIntegration() {
                 Last synced: {settings.lastSyncedAt ? format(new Date(settings.lastSyncedAt), "MMM dd, yyyy HH:mm a") : "Never"}
               </span>
             </div>
-            <Button 
-              onClick={handleSync} 
+            <Button
+              onClick={handleSync}
               disabled={manualSync.isPending}
               className="bg-[#0D472B] hover:bg-[#051C10] text-white rounded-xl shadow-sm"
             >
@@ -152,10 +160,10 @@ export function TdfIntegration() {
           </div>
         )}
       </CardContent>
-      
+
       <CardFooter className="pt-2 pb-6 px-6">
-        <Button 
-          onClick={handleSave} 
+        <Button
+          onClick={handleSave}
           disabled={updateSettings.isPending}
           className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"
         >

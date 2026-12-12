@@ -49,21 +49,25 @@ export async function POST(
   let payload: { event: string; donation: TdfDonation };
   try {
     payload = JSON.parse(rawBody);
-  } catch (err) {
+  } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  if (payload.event !== "donation.completed" || !payload.donation) {
-    // Only process completed donations
-    return NextResponse.json({ status: "ignored", reason: "Not a donation.completed event" });
+  if (
+    !["donation.completed", "donation.updated", "donation.created"].includes(payload.event) ||
+    !payload.donation
+  ) {
+    // Only process supported donation lifecycle events
+    return NextResponse.json({ status: "ignored", reason: `Unsupported event: ${payload.event}` });
   }
 
   // 5. Process the donation
   try {
     const result = await processTdfDonation(payload.donation, orgId);
     return NextResponse.json({ success: true, action: result });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error(`[Webhook TDF] Processing error for org ${orgId}:`, error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error instanceof Error ? error.message : "Internal server error";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

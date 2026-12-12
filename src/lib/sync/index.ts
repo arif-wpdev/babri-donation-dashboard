@@ -20,9 +20,12 @@ export type SyncResult =
   | { success: true; syncLogId: string }
   | { success: false; error: string; syncLogId?: string };
 
+export type SyncSourceMode = "auto" | "tdf" | "woocommerce" | "all";
+
 export async function runSync(
   orgId: string,
-  triggeredBy: SyncTrigger
+  triggeredBy: SyncTrigger,
+  options?: { source?: SyncSourceMode; lookbackDays?: number }
 ): Promise<SyncResult> {
   // ── Guard: prevent concurrent syncs ──────────────────────────────────────
   // If a sync is RUNNING but started more than 15 minutes ago, consider it dead (e.g. Vercel timeout)
@@ -58,7 +61,7 @@ export async function runSync(
     }
   });
 
-  // ── Fetch org with WooCommerce credentials ────────────────────────────────
+  // ── Fetch org with WooCommerce / TDF credentials ──────────────────────────
   const org = await prisma.organization.findUnique({
     where: { id: orgId, deletedAt: null },
     select: {
@@ -68,6 +71,7 @@ export async function runSync(
       wcConsumerSecret: true,
       tdfApiKey: true,
       syncEnabled: true,
+      lastSyncedAt: true,
     },
   });
 
@@ -77,6 +81,25 @@ export async function runSync(
 
   if (!org.syncEnabled) {
     return { success: false, error: "Sync is disabled for this organization." };
+  }
+
+  const mode = options?.source ?? "auto";
+  const hasTdf = Boolean(org.tdfApiKey);
+  const hasWc = Boolean(org.wcConsumerKey && org.wcConsumerSecret);
+
+  const shouldRunTdf =
+    hasTdf && (mode === "auto" || mode === "tdf" || mode === "all");
+  // When TDF is configured, skip legacy WooCommerce sync in "auto" mode so
+  // WooCommerce pagination/timeouts never block or delay TDF donations.
+  const shouldRunWc =
+    hasWc &&
+    (mode === "woocommerce" || mode === "all" || (mode === "auto" && !hasTdf));
+
+  if (!org.wcBaseUrl || (!shouldRunTdf && !shouldRunWc)) {
+    return {
+      success: false,
+      error: "No sync source credentials configured for this organization.",
+    };
   }
 
   // ── Create SyncLog ────────────────────────────────────────────────────────
@@ -89,28 +112,31 @@ export async function runSync(
   });
 
   try {
-    // ── WooCommerce Sync (Only if credentials exist) ───────────────────────
+    // ── Custom Plugin (TDF) Sync ──────────────────────────────────────────
+    let tdfAdded = 0;
+    let tdfUpdated = 0;
+    let tdfTotal = 0;
+
+    if (shouldRunTdf && org.tdfApiKey) {
+      const tdfResult = await syncTdfDonations(orgId, org.tdfApiKey, org.wcBaseUrl, {
+        since: org.lastSyncedAt,
+        lookbackDays: options?.lookbackDays,
+      });
+      tdfAdded = tdfResult.added;
+      tdfUpdated = tdfResult.updated;
+      tdfTotal = tdfResult.total;
+    }
+
+    // ── Legacy WooCommerce Sync (Only when enabled for this sync mode) ────
     let fundsResult = { total: 0, added: 0, updated: 0 };
     let donorsResult = { total: 0, added: 0, updated: 0 };
     let donationsResult = { total: 0, added: 0, updated: 0 };
 
-    if (org.wcConsumerKey && org.wcConsumerSecret) {
+    if (shouldRunWc) {
       const client = createWooCommerceClient(org);
       fundsResult = await syncFunds(client, orgId);
       donorsResult = await syncDonors(client, orgId);
       donationsResult = await syncDonations(client, orgId);
-    }
-
-    // ── Step 4: Sync Custom Plugin Donations ─────────────────────────────
-    let tdfAdded = 0;
-    let tdfUpdated = 0;
-    let tdfTotal = 0;
-    
-    if (org.tdfApiKey) {
-      const tdfResult = await syncTdfDonations(orgId, org.tdfApiKey, org.wcBaseUrl);
-      tdfAdded = tdfResult.added;
-      tdfUpdated = tdfResult.updated;
-      tdfTotal = tdfResult.total;
     }
 
     // ── Mark sync as successful ───────────────────────────────────────────

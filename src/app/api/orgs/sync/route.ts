@@ -25,17 +25,19 @@ export async function POST(req: NextRequest) {
 
     const orgId = user.orgId;
 
-    // Check if the org has sync credentials configured
+    // Check if the org has sync credentials configured (TDF or WooCommerce)
     const org = await prisma.organization.findUnique({
       where: { id: orgId, deletedAt: null },
-      select: { wcBaseUrl: true, wcConsumerKey: true, wcConsumerSecret: true }
+      select: { wcBaseUrl: true, wcConsumerKey: true, wcConsumerSecret: true, tdfApiKey: true }
     });
     if (!canManageOrganizationData({ actorRole: user.role, actorOrgId: user.orgId, targetOrgId: orgId, targetOrganizationActive: Boolean(org) })) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    if (!org || !org.wcBaseUrl || !org.wcConsumerKey || !org.wcConsumerSecret) {
-      return NextResponse.json({ error: "WooCommerce credentials not fully configured" }, { status: 400 });
+    const hasTdf = Boolean(org?.tdfApiKey);
+    const hasWc = Boolean(org?.wcConsumerKey && org?.wcConsumerSecret);
+    if (!org || !org.wcBaseUrl || (!hasTdf && !hasWc)) {
+      return NextResponse.json({ error: "Sync credentials not fully configured" }, { status: 400 });
     }
 
     // Trigger the sync manually

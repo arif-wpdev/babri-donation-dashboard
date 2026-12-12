@@ -127,21 +127,16 @@ export async function PUT(req: NextRequest) {
       updateData.wcConsumerSecret = encrypt(wcConsumerSecret);
     }
 
-    if (wcWebhookSecret !== undefined) {
-      updateData.wcWebhookSecret = wcWebhookSecret === "" ? null : encrypt(wcWebhookSecret);
+    if (wcWebhookSecret && !wcWebhookSecret.includes("••••")) {
+      updateData.wcWebhookSecret = encrypt(wcWebhookSecret);
     }
 
-    if (tdfApiKey !== undefined) {
-      updateData.tdfApiKey = tdfApiKey === "" ? null : tdfApiKey; // Store plain or encrypt? We'll store plain since it's just an API key, or encrypt it. Let's not encrypt unless we need to, the prompt didn't specify. Actually, let's keep it simple and store as plain, or encrypt. 
-      // Actually, wait, let's just store it as plain string since it wasn't requested to be encrypted, or maybe we should? wcConsumerSecret is encrypted. Let's store plain for tdfApiKey for now to keep it simple.
-      // Or no, let's just encrypt it.
-      if (tdfApiKey && !tdfApiKey.includes("••••")) {
-        updateData.tdfApiKey = tdfApiKey; // Let's store it plain since Prisma schema doesn't mention encrypted
-      }
+    if (tdfApiKey && !tdfApiKey.includes("••••")) {
+      updateData.tdfApiKey = tdfApiKey;
     }
 
-    if (tdfWebhookSecret !== undefined) {
-      updateData.tdfWebhookSecret = tdfWebhookSecret === "" ? null : tdfWebhookSecret;
+    if (tdfWebhookSecret && !tdfWebhookSecret.includes("••••")) {
+      updateData.tdfWebhookSecret = tdfWebhookSecret;
     }
 
     if (donorBackupEnabled !== undefined) updateData.donorBackupEnabled = !!donorBackupEnabled;
