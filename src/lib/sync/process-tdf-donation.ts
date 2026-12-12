@@ -37,7 +37,7 @@ export interface ProcessTdfOptions {
   skipRecalculate?: boolean;
 }
 
-const STATUS_MAP: Record<string, DonationStatus> = {
+export const TDF_STATUS_MAP: Record<string, DonationStatus> = {
   pending: "PENDING",
   processing: "PROCESSING",
   "on-hold": "ON_HOLD",
@@ -48,7 +48,18 @@ const STATUS_MAP: Record<string, DonationStatus> = {
   trash: "TRASH",
 };
 
-function isUniqueConstraintError(err: unknown): boolean {
+export function isTdfDonationValidStatus(status?: string | null): boolean {
+  const normalized = (status || "").trim().toLowerCase();
+  return normalized === "processing" || normalized === "completed";
+}
+
+export function mapTdfDonationStatus(status?: string | null): DonationStatus {
+  const normalized = (status || "").trim().toLowerCase();
+  if (normalized === "processing") return "COMPLETED";
+  return TDF_STATUS_MAP[normalized] || "PENDING";
+}
+
+export function isUniqueConstraintError(err: unknown): boolean {
   return (
     typeof err === "object" &&
     err !== null &&
@@ -57,7 +68,7 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
-function parseTdfDate(dateStr?: string | null): Date | null {
+export function parseTdfDate(dateStr?: string | null): Date | null {
   if (!dateStr) return null;
 
   // The WP REST API or plugin might incorrectly append "Z" to local time.
@@ -75,7 +86,48 @@ function parseTdfDate(dateStr?: string | null): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-async function resolveTdfFundId(
+export function buildTdfDonationInput(
+  donation: TdfDonation,
+  orgId: string,
+  donorId: string | null,
+  fundId: string | null,
+  existingPaidAt?: Date | null
+): Prisma.DonationUncheckedCreateInput {
+  const createdAt = parseTdfDate(donation.created_at);
+  const updatedAt = parseTdfDate(donation.updated_at);
+  const paidAt =
+    existingPaidAt ??
+    parseTdfDate(donation.paid_at) ??
+    updatedAt ??
+    createdAt ??
+    new Date();
+
+  return {
+    tdfDonationId: donation.id,
+    orgId,
+    donorId,
+    fundId,
+    status: mapTdfDonationStatus(donation.status),
+    currency: donation.currency ?? "BDT",
+    total: donation.amount,
+    subtotal: donation.amount,
+    paymentMethod: donation.gateway || null,
+    paymentMethodTitle: donation.gateway || null,
+    transactionId: donation.transaction_id || null,
+    wcDateCreated: createdAt,
+    wcDateModified: updatedAt,
+    wcDateCompleted: paidAt,
+    wcDatePaid: paidAt,
+    utmSource: donation.utm?.utm_source || null,
+    utmMedium: donation.utm?.utm_medium || null,
+    utmCampaign: donation.utm?.utm_campaign || null,
+    source: "custom_plugin",
+    syncedAt: new Date(),
+    lineItems: [{ name: donation.campaign_name, total: donation.amount }],
+  };
+}
+
+export async function resolveTdfFundId(
   orgId: string,
   campaignId: number,
   campaignName: string
@@ -132,7 +184,7 @@ async function resolveTdfFundId(
   }
 }
 
-async function resolveTdfDonorId(
+export async function resolveTdfDonorId(
   orgId: string,
   donation: TdfDonation
 ): Promise<string | null> {
@@ -204,15 +256,12 @@ export async function processTdfDonation(
   orgId: string,
   options?: ProcessTdfOptions
 ): Promise<"added" | "updated" | "ignored"> {
-  const normalizedStatus = (donation.status || "").trim().toLowerCase();
-  const isValidStatus = ["processing", "completed"].includes(normalizedStatus);
-
   const existing = await prisma.donation.findUnique({
     where: { orgId_tdfDonationId: { orgId, tdfDonationId: donation.id } },
     select: { id: true, donorId: true, wcDatePaid: true },
   });
 
-  if (!isValidStatus) {
+  if (!isTdfDonationValidStatus(donation.status)) {
     if (existing) {
       await prisma.donation.delete({
         where: { id: existing.id },
@@ -226,11 +275,6 @@ export async function processTdfDonation(
     return "ignored";
   }
 
-  let donationStatus: DonationStatus = STATUS_MAP[normalizedStatus] || "PENDING";
-  if (normalizedStatus === "processing") {
-    donationStatus = "COMPLETED";
-  }
-
   // ── Resolve Fund (Campaign) ────────────────────────────────────────────────
   const fundId = donation.campaign_id
     ? await resolveTdfFundId(orgId, donation.campaign_id, donation.campaign_name || `Fund #${donation.campaign_id}`)
@@ -238,39 +282,13 @@ export async function processTdfDonation(
 
   // ── Resolve Donor ──────────────────────────────────────────────────────────
   const donorId = await resolveTdfDonorId(orgId, donation);
-
-  const createdAt = parseTdfDate(donation.created_at);
-  const updatedAt = parseTdfDate(donation.updated_at);
-  const paidAt =
-    existing?.wcDatePaid ??
-    parseTdfDate(donation.paid_at) ??
-    updatedAt ??
-    createdAt ??
-    new Date();
-
-  const donationData: Prisma.DonationUncheckedCreateInput = {
-    tdfDonationId: donation.id,
+  const donationData = buildTdfDonationInput(
+    donation,
     orgId,
     donorId,
     fundId,
-    status: donationStatus,
-    currency: donation.currency ?? "BDT",
-    total: donation.amount,
-    subtotal: donation.amount,
-    paymentMethod: donation.gateway || null,
-    paymentMethodTitle: donation.gateway || null,
-    transactionId: donation.transaction_id || null,
-    wcDateCreated: createdAt,
-    wcDateModified: updatedAt,
-    wcDateCompleted: paidAt,
-    wcDatePaid: paidAt,
-    utmSource: donation.utm?.utm_source || null,
-    utmMedium: donation.utm?.utm_medium || null,
-    utmCampaign: donation.utm?.utm_campaign || null,
-    source: "custom_plugin",
-    syncedAt: new Date(),
-    lineItems: [{ name: donation.campaign_name, total: donation.amount }],
-  };
+    existing?.wcDatePaid
+  );
 
   let result: "added" | "updated" = "added";
 
