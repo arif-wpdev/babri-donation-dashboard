@@ -104,7 +104,11 @@ export function Header({ user }: { user?: { name?: string | null, email?: string
                 <span className="text-sm font-semibold leading-none mb-1">
                   {user?.name || (user?.role === "ORG_USER" ? "Employee" : "Admin")}
                 </span>
-                <span className="text-xs text-muted-foreground leading-none">{user?.role === "ORG_ADMIN" ? user.phone || "Phone not verified" : user?.email || "No email"}</span>
+                <span className="text-xs text-muted-foreground leading-none">
+                  {user?.email && !user.email.endsWith("@phone.invalid")
+                    ? user.email
+                    : user?.phone || "No contact"}
+                </span>
               </div>
               <Avatar className="size-10 border-2 border-white shadow-sm">
                 <AvatarImage src="" alt={user?.name || "User"} />
@@ -118,13 +122,13 @@ export function Header({ user }: { user?: { name?: string | null, email?: string
             <div className="flex items-center justify-start gap-2 p-2">
               <div className="flex flex-col space-y-1 leading-none">
                 {user?.name && <p className="font-medium">{user.name}</p>}
-                {user?.role === "ORG_ADMIN" ? (
-                  <p className="w-50 truncate text-sm text-muted-foreground">{user.phone || "Phone not verified"}</p>
-                ) : user?.email && (
+                {user?.email && !user.email.endsWith("@phone.invalid") ? (
                   <p className="w-50 truncate text-sm text-muted-foreground">
                     {user.email}
                   </p>
-                )}
+                ) : user?.phone ? (
+                  <p className="w-50 truncate text-sm text-muted-foreground">{user.phone}</p>
+                ) : null}
               </div>
             </div>
             <DropdownMenuSeparator />
@@ -135,7 +139,7 @@ export function Header({ user }: { user?: { name?: string | null, email?: string
               }} 
               className="cursor-pointer"
             >
-              <ShieldCheck className="mr-2 h-4 w-4" /><span>Security & devices</span>
+              <ShieldCheck className="mr-2 h-4 w-4" /><span>Password &amp; security</span>
             </DropdownMenuItem>
             {(user?.role === "SUPER_ADMIN" || user?.role === "ORG_ADMIN") && (
               <DropdownMenuItem

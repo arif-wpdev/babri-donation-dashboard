@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ApiError, requireAdminAreaAccess } from "@/lib/rbac";
-import { canDisableAdminManagedAccount, canPermanentlyDeleteUser, canReactivateManagedUser, getAdminAccountStatus } from "@/lib/auth-session-policy";
+import { canDisableAdminManagedAccount, canPermanentlyDeleteUser, canReactivateManagedUser, getSimpleAccountStatus } from "@/lib/auth-session-policy";
 import { ensureSameOrigin, requestIp, writeSecurityEvent } from "@/lib/auth-security";
 
 const bodySchema = z.object({ disabled: z.boolean() }).strict();
@@ -24,7 +24,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
     if (parsed.data.disabled ? !canDisableAdminManagedAccount(targetAccess) : !canReactivateManagedUser({ ...targetAccess, currentlyDisabled: Boolean(target.disabledAt) })) return Response.json({ error: "Forbidden." }, { status: 403 });
 
     if (parsed.data.disabled === Boolean(target.disabledAt)) {
-      return Response.json({ success: true, data: { id: target.id, disabledAt: target.disabledAt, status: getAdminAccountStatus({ role: target.role, passwordHash: target.passwordHash, phoneVerifiedAt: target.phoneVerifiedAt, hasActivePasskey: target.webAuthnCredentials.length > 0, authenticationReady: false, disabledAt: target.disabledAt }) } });
+      return Response.json({ success: true, data: { id: target.id, disabledAt: target.disabledAt, status: getSimpleAccountStatus({ passwordHash: target.passwordHash, disabledAt: target.disabledAt }) } });
     }
     const disabledAt = parsed.data.disabled ? new Date() : null;
     const now = new Date();
@@ -44,8 +44,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
     if (!changed) return Response.json({ error: "Account status changed. Refresh and try again." }, { status: 409 });
 
     await writeSecurityEvent({ userId: target.id, eventType: "SUSPICIOUS_ACTIVITY", ip: requestIp(request.headers), userAgent: request.headers.get("user-agent"), details: { action: parsed.data.disabled ? "account_disabled" : "account_reenabled", actorRole: actor.role } });
-    const hasActivePasskey = target.webAuthnCredentials.length > 0;
-    return Response.json({ success: true, data: { id: target.id, disabledAt, status: getAdminAccountStatus({ role: target.role, passwordHash: target.passwordHash, phoneVerifiedAt: target.phoneVerifiedAt, hasActivePasskey, authenticationReady: false, disabledAt }) } });
+    return Response.json({ success: true, data: { id: target.id, disabledAt, status: getSimpleAccountStatus({ passwordHash: target.passwordHash, disabledAt }) } });
   } catch (error) {
     if (error instanceof ApiError) return Response.json({ error: error.message }, { status: error.statusCode });
     if (error instanceof Error && error.message === "Invalid request origin") return Response.json({ error: "Invalid request" }, { status: 400 });

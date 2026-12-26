@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, Copy, Loader2, Plus, Users } from "lucide-react";
+import { Building2, Loader2, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,8 @@ export function OrganizationsAdmin({ initialOrganizations }: { initialOrganizati
   const [orgId, setOrgId] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [onboardingUrl, setOnboardingUrl] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
 
   // Create Org state
@@ -73,18 +74,28 @@ export function OrganizationsAdmin({ initialOrganizations }: { initialOrganizati
   const provision = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPending(true);
-    setOnboardingUrl("");
     try {
-      const response = await fetch("/api/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, phone, orgId }) });
+      const response = await fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          phone,
+          ...(email.trim() ? { email: email.trim() } : {}),
+          password,
+          orgId,
+        }),
+      });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not provision Org Admin");
-      setOnboardingUrl(result.onboardingUrl);
+      if (!response.ok) throw new Error(result.error || "Could not create Org Admin");
       setOrganizations((items) => items.map((organization) => organization.id === orgId ? { ...organization, _count: { users: organization._count.users + 1 } } : organization));
       setName("");
       setPhone("");
-      toast.success("Org Admin invited. Share the setup link securely.");
+      setEmail("");
+      setPassword("");
+      toast.success("Org Admin created. They can sign in immediately.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not provision Org Admin");
+      toast.error(error instanceof Error ? error.message : "Could not create Org Admin");
     } finally {
       setPending(false);
     }
@@ -142,15 +153,16 @@ export function OrganizationsAdmin({ initialOrganizations }: { initialOrganizati
         </CardContent>
       </Card>
       <Card>
-        <CardHeader><CardTitle>Invite an Org Admin</CardTitle><CardDescription>Creates a phone-only account scoped to the selected organization. No password is sent or created.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Add an Org Admin</CardTitle><CardDescription>Creates an Org Admin account scoped to the selected organization with a phone number (or email) and initial password.</CardDescription></CardHeader>
         <CardContent>
           <form onSubmit={provision} className="space-y-4">
             <div className="space-y-2"><Label htmlFor="admin-org">Organization</Label><select id="admin-org" required value={orgId} onChange={(event) => setOrgId(event.target.value)} className="h-10 w-full rounded-lg border bg-background px-3 text-sm"><option value="">Choose an organization</option>{organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}</select></div>
             <div className="space-y-2"><Label htmlFor="admin-name">Full name</Label><Input id="admin-name" minLength={2} maxLength={100} required value={name} onChange={(event) => setName(event.target.value)} /></div>
-            <div className="space-y-2"><Label htmlFor="admin-phone">Registered mobile</Label><Input id="admin-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="015XXXXXXXX" required value={phone} onChange={(event) => setPhone(event.target.value)} /></div>
-            <Button type="submit" disabled={pending || !orgId || !organizations.length} className="w-full">{pending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Plus className="mr-2 size-4" />}Create invite</Button>
+            <div className="space-y-2"><Label htmlFor="admin-phone">Mobile number</Label><Input id="admin-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="01XXXXXXXXX" required value={phone} onChange={(event) => setPhone(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="admin-email">Email (optional)</Label><Input id="admin-email" type="email" placeholder="admin@example.com" value={email} onChange={(event) => setEmail(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="admin-password">Initial password</Label><Input id="admin-password" type="password" minLength={8} maxLength={128} placeholder="Min 8 characters" required value={password} onChange={(event) => setPassword(event.target.value)} /></div>
+            <Button type="submit" disabled={pending || !orgId || !organizations.length} className="w-full">{pending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Plus className="mr-2 size-4" />}Create Org Admin</Button>
           </form>
-          {onboardingUrl && <div className="mt-5 space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-4"><p className="text-sm font-medium">Setup link created</p><p className="break-all text-xs text-muted-foreground">{onboardingUrl}</p><Button type="button" variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(onboardingUrl).then(() => toast.success("Setup link copied"))}><Copy className="mr-2 size-4" />Copy setup link</Button><p className="text-xs text-muted-foreground">Share it privately with the invitee. Phone verification must match the registered number.</p></div>}
         </CardContent>
       </Card>
     </div>

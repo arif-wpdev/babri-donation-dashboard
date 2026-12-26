@@ -1,14 +1,17 @@
 import type { NextRequest } from "next/server";
+import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, ApiError } from "@/lib/rbac";
 import { z } from "zod";
 import { canAccessAdminArea, canProvisionAdminAccount, isPhoneOnlyEmployeeInviteAllowed } from "@/lib/auth-session-policy";
 import { normalizeBangladeshMobile } from "@/lib/bangladesh-phone";
-import { ensureSameOrigin, isMfaConfigurationReady } from "@/lib/auth-security";
+import { ensureSameOrigin } from "@/lib/auth-security";
 
 const createEmployeeSchema = z.object({
   name: z.string().trim().min(2).max(100),
   phone: z.string().min(8).max(24),
+  email: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
+  password: z.string().min(8, "Password must be at least 8 characters").max(128),
   orgId: z.string().min(1).max(64).optional(),
 }).strict();
 const teamQuerySchema = z.object({ orgId: z.string().min(1).max(64).optional() }).strict();
@@ -38,16 +41,26 @@ export async function GET(request: NextRequest) {
 
     const users = await prisma.user.findMany({
       where: { orgId },
+      orderBy: { createdAt: "desc" },
       select: {
         id: true,
         name: true,
+        email: true,
         phone: true,
         role: true,
+        passwordHash: true,
+        disabledAt: true,
         createdAt: true,
       },
     });
 
-    return Response.json({ data: users });
+    return Response.json({
+      data: users.map(({ passwordHash, email, ...member }) => ({
+        ...member,
+        email: email.endsWith("@phone.invalid") ? null : email,
+        hasPassword: Boolean(passwordHash),
+      })),
+    });
   } catch (error) {
     if (error instanceof ApiError) {
       return Response.json({ error: error.message }, { status: error.statusCode });
@@ -86,42 +99,43 @@ export async function POST(request: NextRequest) {
     if (!canProvisionAdminAccount({ actorRole: user.role, actorOrgId: user.orgId, targetRole: "ORG_USER", targetOrgId: orgId, targetOrganizationActive: true })) {
       throw new ApiError("Forbidden", 403);
     }
-    if (user.role === "SUPER_ADMIN" && !isMfaConfigurationReady()) {
-      return Response.json({ error: "Employee phone onboarding is unavailable until MFA and SMS are configured." }, { status: 503 });
-    }
 
-    const { name } = parsed.data;
+    const { name, email: suppliedEmail, password } = parsed.data;
     const phone = normalizeBangladeshMobile(parsed.data.phone);
     if (!phone) return Response.json({ error: "Enter a valid Bangladeshi mobile number." }, { status: 400 });
 
-    // Phone numbers, not email addresses, identify team login accounts.
-    const existing = await prisma.user.findUnique({
-      where: { phone },
-      select: { id: true },
+    const cleanEmail = suppliedEmail?.trim().toLowerCase() || `phone-${phone.replace(/\D/g, "")}@phone.invalid`;
+    const existing = await prisma.user.findFirst({
+      where: { OR: [{ phone }, { email: cleanEmail }] },
+      select: { id: true, phone: true },
     });
     if (!isPhoneOnlyEmployeeInviteAllowed({ role: user.role, phoneAlreadyRegistered: Boolean(existing) })) {
-      if (existing) return Response.json({ error: "An account with this phone number already exists." }, { status: 409 });
+      if (existing) {
+        return Response.json(
+          { error: existing.phone === phone ? "An account with this phone number already exists." : "An account with this email already exists." },
+          { status: 409 }
+        );
+      }
       throw new ApiError("Forbidden", 403);
     }
 
-    // Auth.js still requires a unique email column. Use an internal reserved
-    // placeholder; employee-facing UI and authentication use phone only.
-    const internalEmail = `phone-${phone.replace(/\D/g, "")}@phone.invalid`;
+    const passwordHash = await bcrypt.hash(password, 12);
     let newUser;
     try {
       newUser = await prisma.user.create({
         data: {
           name,
-          email: internalEmail,
+          email: cleanEmail,
           phone,
-          phoneVerifiedAt: null,
-          passwordHash: null,
+          passwordHash,
+          passwordChangedAt: new Date(),
           role: "ORG_USER",
           orgId,
         },
         select: {
           id: true,
           name: true,
+          email: true,
           phone: true,
           role: true,
           orgId: true,
@@ -130,14 +144,21 @@ export async function POST(request: NextRequest) {
       });
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
-        return Response.json({ error: "An account with this phone number already exists." }, { status: 409 });
+        return Response.json({ error: "An account with this phone number or email already exists." }, { status: 409 });
       }
       throw error;
     }
 
-    const onboardingUrl = new URL("/setup", request.nextUrl.origin);
-    onboardingUrl.searchParams.set("phone", phone);
-    return Response.json({ data: newUser, onboardingUrl: onboardingUrl.toString() }, { status: 201 });
+    return Response.json(
+      {
+        data: {
+          ...newUser,
+          email: newUser.email.endsWith("@phone.invalid") ? null : newUser.email,
+          hasPassword: true,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error) {
     if (error instanceof ApiError) {
       return Response.json({ error: error.message }, { status: error.statusCode });

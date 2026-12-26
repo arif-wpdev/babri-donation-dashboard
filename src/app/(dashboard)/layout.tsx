@@ -23,7 +23,7 @@ export default async function DashboardLayout({
 
   const headerUser: typeof session.user & { phone?: string | null } = {
     ...session.user,
-    phone: session.user.role === "ORG_ADMIN" ? strongUser.phone ?? null : null,
+    phone: strongUser.phone ?? null,
   };
 
   return (

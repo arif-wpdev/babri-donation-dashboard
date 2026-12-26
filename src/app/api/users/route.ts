@@ -1,9 +1,10 @@
 import type { NextRequest } from "next/server";
+import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireSuperAdmin, ApiError } from "@/lib/rbac";
 import { createOrgAdminSchema } from "@/lib/validations/schemas";
-import { canCreatePhoneOnlyOrgAdmin, canProvisionAdminAccount } from "@/lib/auth-session-policy";
-import { ensureSameOrigin, isMfaConfigurationReady, normalizeIdentifier } from "@/lib/auth-security";
+import { canProvisionAdminAccount } from "@/lib/auth-session-policy";
+import { ensureSameOrigin, normalizeIdentifier } from "@/lib/auth-security";
 
 /**
  * GET /api/users
@@ -31,8 +32,8 @@ export async function GET(request: NextRequest) {
         select: {
           id: true,
           name: true,
+          email: true,
           phone: true,
-          phoneVerifiedAt: true,
           passwordHash: true,
           role: true,
           orgId: true,
@@ -44,7 +45,11 @@ export async function GET(request: NextRequest) {
     ]);
 
     return Response.json({
-      data: users.map(({ passwordHash, ...user }) => ({ ...user, passwordless: user.role === "ORG_ADMIN" && passwordHash === null })),
+      data: users.map(({ passwordHash, email, ...user }) => ({
+        ...user,
+        email: email.endsWith("@phone.invalid") ? null : email,
+        hasPassword: Boolean(passwordHash),
+      })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     });
   } catch (error) {
@@ -75,9 +80,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { name, phone: suppliedPhone, orgId } = parsed.data;
+    const { name, phone: suppliedPhone, email: suppliedEmail, password, orgId } = parsed.data;
     const phone = normalizeIdentifier(suppliedPhone);
-    if (!/^\+8801[3-9]\d{8}$/.test(phone)) return Response.json({ error: "Enter a valid Bangladesh mobile number." }, { status: 400 });
+    if (!/^\+8801[3-9]\d{8}$/.test(phone)) {
+      return Response.json({ error: "Enter a valid Bangladesh mobile number." }, { status: 400 });
+    }
 
     // Verify org exists
     const org = await prisma.organization.findUnique({
@@ -88,34 +95,54 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: "Organization not found" }, { status: 404 });
     }
 
-    const authReady = isMfaConfigurationReady();
-    const existing = await prisma.user.findUnique({
-      where: { phone },
-      select: { id: true },
+    if (!canProvisionAdminAccount({ actorRole: actor.role, actorOrgId: actor.orgId, targetRole: "ORG_ADMIN", targetOrgId: orgId, targetOrganizationActive: Boolean(org), authenticationReady: true })) {
+      return Response.json({ error: "Org Admin provisioning is unavailable." }, { status: 403 });
+    }
+
+    const cleanEmail = suppliedEmail?.trim().toLowerCase() || `phone-${phone.replace(/\D/g, "")}@phone.invalid`;
+    const existing = await prisma.user.findFirst({
+      where: { OR: [{ phone }, { email: cleanEmail }] },
+      select: { id: true, phone: true, email: true },
     });
-    if (!canProvisionAdminAccount({ actorRole: actor.role, actorOrgId: actor.orgId, targetRole: "ORG_ADMIN", targetOrgId: orgId, targetOrganizationActive: Boolean(org), authenticationReady: authReady }) || !canCreatePhoneOnlyOrgAdmin({ actorRole: actor.role, organizationActive: Boolean(org), phoneAlreadyRegistered: Boolean(existing), authReady })) {
-      if (!authReady) return Response.json({ error: "Phone-based account setup is unavailable until authentication and SMS are configured." }, { status: 503 });
-      if (!existing) return Response.json({ error: "Org Admin phone provisioning is unavailable." }, { status: 403 });
+    if (existing) {
       return Response.json(
-        { error: "An account with this phone number already exists" },
+        { error: existing.phone === phone ? "An account with this phone number already exists" : "An account with this email already exists" },
         { status: 409 }
       );
     }
-    const internalEmail = `phone-${phone.replace(/\D/g, "")}@phone.invalid`;
+
+    const passwordHash = await bcrypt.hash(password, 12);
     let user;
     try {
       user = await prisma.user.create({
-        data: { name, email: internalEmail, phone, phoneVerifiedAt: null, passwordHash: null, role: "ORG_ADMIN", orgId },
-        select: { id: true, name: true, phone: true, phoneVerifiedAt: true, role: true, orgId: true, createdAt: true },
+        data: {
+          name,
+          email: cleanEmail,
+          phone,
+          passwordHash,
+          passwordChangedAt: new Date(),
+          role: "ORG_ADMIN",
+          orgId,
+        },
+        select: { id: true, name: true, email: true, phone: true, role: true, orgId: true, createdAt: true },
       });
     } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "P2002") return Response.json({ error: "An account with this phone number already exists" }, { status: 409 });
+      if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+        return Response.json({ error: "An account with this phone number or email already exists" }, { status: 409 });
+      }
       throw error;
     }
 
-    const loginUrl = new URL("/setup", request.nextUrl.origin);
-    loginUrl.searchParams.set("phone", phone);
-    return Response.json({ data: user, onboardingUrl: loginUrl.toString() }, { status: 201 });
+    return Response.json(
+      {
+        data: {
+          ...user,
+          email: user.email.endsWith("@phone.invalid") ? null : user.email,
+          hasPassword: true,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error) {
     if (error instanceof ApiError) {
       return Response.json({ error: error.message }, { status: error.statusCode });

@@ -84,6 +84,8 @@ void Promise.all([
 		isPhoneOnlyEmployeeInviteAllowed,
 		isPasswordlessEmployeeInvite,
 		isValidWebAuthnOriginConfig,
+		getSimpleAccountStatus,
+		canAdminResetAccountPassword,
 	}, { isGreenwebSmsAccepted }, { getDonorDonationDateBounds, matchesPeriodDonationFilters }, { normalizeBangladeshMobile }]) => {
 	const otp = randomOtp();
 	assert.match(otp, /^\d{6}$/);
@@ -95,6 +97,18 @@ void Promise.all([
 	assert.equal(normalizeIdentifier("01521434555"), "+8801521434555", "Bangladesh local phone should be accepted and canonicalized");
 	assert.equal(normalizeIdentifier("+8801521434555"), "+8801521434555", "international phone should remain canonical");
 	assert.equal(normalizeIdentifier("8801521434555"), "+8801521434555", "880-prefixed phone should canonicalize to E.164");
+	assert.equal(normalizeIdentifier("  Admin@Example.COM "), "admin@example.com", "email identifier should trim and lowercase");
+
+	assert.equal(getSimpleAccountStatus({ disabledAt: null, passwordHash: "hash" }), "active", "active account with password hash reports active");
+	assert.equal(getSimpleAccountStatus({ disabledAt: null, passwordHash: null }), "password_needed", "account without password reports password_needed");
+	assert.equal(getSimpleAccountStatus({ disabledAt: new Date("2026-10-07T12:00:00.000Z"), passwordHash: "hash" }), "disabled", "disabled account reports disabled");
+
+	assert.equal(canAdminResetAccountPassword({ actorRole: "SUPER_ADMIN", actorOrgId: null, targetRole: "ORG_ADMIN", targetOrgId: "org-1", targetOrganizationActive: true }), true, "Super Admin can reset Org Admin password");
+	assert.equal(canAdminResetAccountPassword({ actorRole: "SUPER_ADMIN", actorOrgId: null, targetRole: "SUPER_ADMIN", targetOrgId: null, targetOrganizationActive: true }), false, "Super Admin cannot reset another Super Admin via admin endpoint");
+	assert.equal(canAdminResetAccountPassword({ actorRole: "ORG_ADMIN", actorOrgId: "org-1", targetRole: "ORG_USER", targetOrgId: "org-1", targetOrganizationActive: true }), true, "Org Admin can reset employee password in own active org");
+	assert.equal(canAdminResetAccountPassword({ actorRole: "ORG_ADMIN", actorOrgId: "org-1", targetRole: "ORG_USER", targetOrgId: "org-2", targetOrganizationActive: true }), false, "Org Admin cannot reset employee password in another org");
+	assert.equal(canAdminResetAccountPassword({ actorRole: "ORG_ADMIN", actorOrgId: "org-1", targetRole: "ORG_ADMIN", targetOrgId: "org-1", targetOrganizationActive: true }), false, "Org Admin cannot reset another Org Admin password");
+	assert.equal(canAdminResetAccountPassword({ actorRole: "ORG_USER", actorOrgId: "org-1", targetRole: "ORG_USER", targetOrgId: "org-1", targetOrganizationActive: true }), false, "Employee cannot reset passwords");
 
 	const otpHash = hashAuthValue(otp, "otp");
 	assert.notEqual(otpHash, otp);
@@ -102,19 +116,12 @@ void Promise.all([
 	assert.notEqual(hashAuthValue("same-value", "account"), hashAuthValue("same-value", "ip"));
 
 	const now = new Date("2026-10-07T12:00:00.000Z");
-	assert.equal(isMobileAppSessionIdle(new Date(now.getTime() - 5 * 60_000 + 1), now), false, "mobile session remains unlocked until five full minutes inactive");
-	assert.equal(isMobileAppSessionIdle(new Date(now.getTime() - 5 * 60_000), now), true, "mobile session locks at five minutes idle");
-	assert.equal(isMobileAppSessionLocked({ role: "ORG_USER", lockEnabled: true, lastUsedAt: new Date(now.getTime() - 5 * 60_000), now }), true, "protected employee API guard denies requests while the mobile session is idle-locked");
-	assert.equal(isMobileAppSessionLocked({ role: "ORG_USER", lockEnabled: true, lastUsedAt: now, now }), false, "protected employee API guard allows a recently unlocked session");
-	assert.equal(isMobileAppSessionLocked({ role: "ORG_ADMIN", lockEnabled: true, lastUsedAt: new Date(now.getTime() - 6 * 60_000), now }), false, "mobile employee lock does not affect administrators");
-	assert.equal(mobileAppLockTimestamp(now).getTime(), now.getTime() - 5 * 60_000, "explicit app background can mark the session immediately idle");
+	assert.equal(isMobileAppSessionIdle(new Date(now.getTime() - 5 * 60_000), now), false, "mobile session idle lock stays disabled");
+	assert.equal(isMobileAppSessionLocked({ role: "ORG_USER", lockEnabled: true, lastUsedAt: new Date(now.getTime() - 5 * 60_000), now }), false, "mobile session lock stays disabled");
+	assert.equal(mobileAppLockTimestamp(now).getTime(), now.getTime(), "mobile lock timestamp reflects disabled lock interval");
 	const idleUnlockState = { role: "ORG_USER", phoneVerifiedAt: now, organizationActive: true, currentSessionId: "session-1", suppliedSessionId: "session-1", sessionMobileLockEnabled: true, sessionRevokedAt: null, sessionExpiresAt: new Date(now.getTime() + 60_000), lastUsedAt: new Date(now.getTime() - 5 * 60_000), now };
-	assert.equal(canUnlockMobileAppWithOtp(idleUnlockState), true, "OTP can unlock the current active idle employee session");
-	assert.equal(canUnlockMobileAppWithOtp({ ...idleUnlockState, suppliedSessionId: "session-2" }), false, "OTP unlock cannot be transferred to another session");
-	assert.equal(canUnlockMobileAppWithOtp({ ...idleUnlockState, sessionRevokedAt: now }), false, "revoked session cannot be unlocked");
-	assert.equal(canUnlockMobileAppWithOtp({ ...idleUnlockState, lastUsedAt: new Date(now.getTime() - 30_000) }), false, "OTP cannot be used to replace a still-active session");
-	assert.equal(canUnlockMobileAppWithPasskey({ role: "ORG_USER", phoneVerifiedAt: now, organizationActive: true, sessionId: "session-1", sessionUserId: "session-1", sessionMobileLockEnabled: true, sessionRevokedAt: null, sessionExpiresAt: new Date(now.getTime() + 60_000), lastUsedAt: new Date(now.getTime() - 5 * 60_000), now }), true, "passkey can unlock the current active idle employee session");
-	assert.equal(canUnlockMobileAppWithPasskey({ role: "ORG_USER", phoneVerifiedAt: now, organizationActive: true, sessionId: "session-1", sessionUserId: "session-1", sessionMobileLockEnabled: true, sessionRevokedAt: null, sessionExpiresAt: new Date(now.getTime() + 60_000), lastUsedAt: now, now }), false, "passkey unlock endpoint only operates on a locked session");
+	assert.equal(canUnlockMobileAppWithOtp(idleUnlockState), false, "disabled idle lock does not require OTP unlock");
+	assert.equal(canUnlockMobileAppWithPasskey({ role: "ORG_USER", phoneVerifiedAt: now, organizationActive: true, sessionId: "session-1", sessionUserId: "session-1", sessionMobileLockEnabled: true, sessionRevokedAt: null, sessionExpiresAt: new Date(now.getTime() + 60_000), lastUsedAt: new Date(now.getTime() - 5 * 60_000), now }), false, "disabled idle lock does not require passkey unlock");
 	assert.equal(OTP_VALIDITY_MS, 5 * 60_000);
 	assert.equal(OTP_RESEND_INTERVAL_MS, 60_000);
 	assert.equal(OTP_MAX_FAILED_ATTEMPTS, 3);

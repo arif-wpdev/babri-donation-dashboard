@@ -524,26 +524,22 @@ const cachedValidateSession = cache(async (
   authSessionId: string | null,
   role: Role,
   orgId: string | null,
-  mfaVerifiedAt: number | null,
 ) => {
   if (!authSessionId) {
-    if (env.AUTH_MFA_ENABLED === "true") throw new Error("Unauthorized");
     const legacyUser = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, email: true, phone: true, phoneVerifiedAt: true, role: true, orgId: true, disabledAt: true, org: { select: { slug: true, deletedAt: true } } },
+      select: { id: true, name: true, email: true, phone: true, role: true, orgId: true, disabledAt: true, org: { select: { slug: true, deletedAt: true } } },
     });
     if (!legacyUser || !canAuthenticateAccount({ role: legacyUser.role, disabledAt: legacyUser.disabledAt, organizationActive: !legacyUser.org?.deletedAt })) throw new Error("Unauthorized");
     return {
       name: legacyUser.name,
       email: legacyUser.email,
-      phone: legacyUser.phoneVerifiedAt ? legacyUser.phone : null,
+      phone: legacyUser.phone,
       role: legacyUser.role,
       orgId: legacyUser.orgId,
       orgSlug: legacyUser.org?.slug ?? null,
     };
   }
-
-  if (env.AUTH_MFA_ENABLED === "true" && !mfaVerifiedAt) throw new Error("Unauthorized");
 
   const [record, account] = await Promise.all([
     prisma.authSession.findUnique({
@@ -552,7 +548,7 @@ const cachedValidateSession = cache(async (
     }),
     prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, email: true, phone: true, phoneVerifiedAt: true, role: true, orgId: true, disabledAt: true, org: { select: { slug: true, deletedAt: true } } },
+      select: { id: true, name: true, email: true, phone: true, role: true, orgId: true, disabledAt: true, org: { select: { slug: true, deletedAt: true } } },
     }),
   ]);
 
@@ -572,7 +568,7 @@ const cachedValidateSession = cache(async (
   return {
     name: account.name,
     email: account.email,
-    phone: account.phoneVerifiedAt ? account.phone : null,
+    phone: account.phone,
     role: account.role,
     orgId: account.orgId,
     orgSlug: account.org?.slug ?? null,
@@ -586,7 +582,6 @@ export async function requireStrongSession(user: StrongSessionUser) {
     user.authSessionId ?? null,
     user.role,
     user.orgId ?? null,
-    user.mfaVerifiedAt ?? null,
   );
   return {
     ...user,

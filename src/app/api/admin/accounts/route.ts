@@ -1,7 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireAdminAreaAccess, ApiError } from "@/lib/rbac";
-import { canManageAdminOrganization, canViewAdminAccounts, getAdminAccountStatusDetails, getRecoveryReadiness, canRetireLegacyAuthentication } from "@/lib/auth-session-policy";
-import { isMfaConfigurationReady } from "@/lib/auth-security";
+import { canManageAdminOrganization, canViewAdminAccounts, getSimpleAccountStatus } from "@/lib/auth-session-policy";
 
 export async function GET() {
   try {
@@ -15,7 +14,7 @@ export async function GET() {
         ? { role: { in: ["ORG_ADMIN", "ORG_USER"] }, OR: [{ orgId: null }, { org: { deletedAt: null } }] }
         : { role: "ORG_USER", orgId: actor.orgId!, org: { deletedAt: null } },
       orderBy: { createdAt: "desc" },
-      select: { id: true, name: true, phone: true, phoneVerifiedAt: true, passwordHash: true, disabledAt: true, role: true, orgId: true, createdAt: true, org: { select: { name: true } }, webAuthnCredentials: { where: { revokedAt: null }, select: { id: true }, take: 1 } },
+      select: { id: true, name: true, email: true, phone: true, passwordHash: true, disabledAt: true, role: true, orgId: true, createdAt: true, org: { select: { name: true } } },
     });
 
     const data = users
@@ -23,18 +22,18 @@ export async function GET() {
       .map((user) => ({
         id: user.id,
         name: user.name,
+        email: user.email.endsWith("@phone.invalid") ? null : user.email,
         phone: user.phone,
         role: user.role,
         orgId: user.orgId,
         organization: user.org?.name ?? "—",
         createdAt: user.createdAt,
-        ...getAdminAccountStatusDetails({ role: user.role, passwordHash: user.passwordHash, phoneVerifiedAt: user.phoneVerifiedAt, hasActivePasskey: user.webAuthnCredentials.length > 0, authenticationReady: isMfaConfigurationReady(), disabledAt: user.disabledAt }),
-        ...getRecoveryReadiness({ role: user.role, passwordHash: user.passwordHash, phoneVerifiedAt: user.phoneVerifiedAt, hasActivePasskey: user.webAuthnCredentials.length > 0 }),
+        status: getSimpleAccountStatus({ disabledAt: user.disabledAt, passwordHash: user.passwordHash }),
+        hasPassword: Boolean(user.passwordHash),
         disabledAt: user.disabledAt,
       }));
 
-    const outstandingLegacyAccounts = users.filter((user) => user.role === "ORG_ADMIN" && user.passwordHash !== null && !user.disabledAt).length;
-    return Response.json({ data, meta: { outstandingLegacyAccounts, retirementReady: canRetireLegacyAuthentication({ outstandingLegacyAccounts, ownerConfirmedExemptions: 0, recoveryExerciseComplete: false }) } });
+    return Response.json({ data });
   } catch (error) {
     if (error instanceof ApiError) return Response.json({ error: error.message }, { status: error.statusCode });
     console.error("[GET /api/admin/accounts]", error);

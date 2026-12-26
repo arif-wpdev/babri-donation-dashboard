@@ -43,10 +43,21 @@ export type UpdateOrgInput = z.infer<typeof updateOrgSchema>;
 export const createOrgAdminSchema = z.object({
   name: z.string().trim().min(2).max(100),
   phone: z.string().trim().min(8).max(24),
+  email: z.string().trim().email("Enter a valid email address").optional().or(z.literal("")),
+  password: z.string().min(8, "Password must be at least 8 characters").max(128),
   orgId: z.string().cuid("Invalid organization ID"),
 }).strict();
 
 export type CreateOrgAdminInput = z.infer<typeof createOrgAdminSchema>;
+
+export const adminResetPasswordSchema = z.object({
+  password: z.string().min(8, "Password must be at least 8 characters").max(128),
+}).strict();
+
+export const changeOwnPasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required").max(256),
+  newPassword: z.string().min(8, "New password must be at least 8 characters").max(128),
+}).strict();
 
 export const createPhoneOrgAdminSchema = z.object({
   name: z.string().trim().min(2).max(100),

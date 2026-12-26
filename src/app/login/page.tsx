@@ -1,10 +1,11 @@
 import { LoginForm } from "./login-form";
-import { env } from "@/env";
 
-export default async function LoginPage(props: { searchParams: Promise<{ callbackUrl?: string; phone?: string }> }) {
+export default async function LoginPage(props: { searchParams: Promise<{ callbackUrl?: string }> }) {
   const searchParams = await props.searchParams;
-  const requestedCallback = searchParams?.callbackUrl || "/dashboard";
-  const callbackUrl = requestedCallback.startsWith("/") && !requestedCallback.startsWith("//") ? requestedCallback : "/dashboard";
+  const requestedCallback = searchParams?.callbackUrl;
+  const callbackUrl = requestedCallback && requestedCallback.startsWith("/") && !requestedCallback.startsWith("//")
+    ? requestedCallback
+    : undefined;
 
   return (
     <main className="min-h-screen min-h-dvh flex flex-col justify-center items-center bg-[#f8faf9] px-4 py-8 sm:py-12 relative selection:bg-emerald-100 selection:text-emerald-900">
@@ -36,16 +37,12 @@ export default async function LoginPage(props: { searchParams: Promise<{ callbac
         </div>
 
         {/* Auth form */}
-        <LoginForm 
-          callbackUrl={callbackUrl} 
-          mfaEnabled={env.AUTH_MFA_ENABLED === "true"} 
-          invitedPhone={searchParams?.phone ?? ""} 
-        />
+        <LoginForm callbackUrl={callbackUrl} />
       </div>
 
       {/* Clean minimal footer */}
       <footer className="mt-6 text-center text-xs text-slate-400 relative z-10">
-        Protected by end-to-end multi-factor authentication
+        Sign in with your phone number or email
       </footer>
     </main>
   );

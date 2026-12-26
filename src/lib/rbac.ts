@@ -3,8 +3,7 @@ import { auth } from "@/lib/auth";
 import type { Role } from "@prisma/client";
 import { requireStrongSession } from "@/lib/auth-security";
 import { prisma } from "@/lib/prisma";
-import { env } from "@/env";
-import { canAccessAdminArea, isStrongAuthSession } from "@/lib/auth-session-policy";
+import { canAccessAdminArea } from "@/lib/auth-session-policy";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RBAC Helpers for Server Components and Route Handlers
@@ -17,7 +16,7 @@ import { canAccessAdminArea, isStrongAuthSession } from "@/lib/auth-session-poli
  */
 export const requireAuth = cache(async () => {
   const session = await auth();
-  if (!session?.user || !isStrongAuthSession(session.user, env.AUTH_MFA_ENABLED === "true")) {
+  if (!session?.user) {
     throw new ApiError("Unauthorized", 401);
   }
   if (session.user.authSessionId) {
@@ -27,10 +26,9 @@ export const requireAuth = cache(async () => {
       throw new ApiError("Unauthorized", 401);
     }
   }
-  if (env.AUTH_MFA_ENABLED === "true") throw new ApiError("Unauthorized", 401);
-  const legacyUser = await prisma.user.findUnique({ where: { id: session.user.id }, select: { id: true, name: true, email: true, phone: true, phoneVerifiedAt: true, role: true, orgId: true, disabledAt: true, org: { select: { slug: true, deletedAt: true } } } });
+  const legacyUser = await prisma.user.findUnique({ where: { id: session.user.id }, select: { id: true, name: true, email: true, phone: true, role: true, orgId: true, disabledAt: true, org: { select: { slug: true, deletedAt: true } } } });
   if (!legacyUser || legacyUser.disabledAt || legacyUser.org?.deletedAt) throw new ApiError("Unauthorized", 401);
-  return { ...session.user, name: legacyUser.name, email: legacyUser.email, phone: legacyUser.phoneVerifiedAt ? legacyUser.phone : null, role: legacyUser.role, orgId: legacyUser.orgId, orgSlug: legacyUser.org?.slug ?? null };
+  return { ...session.user, name: legacyUser.name, email: legacyUser.email, phone: legacyUser.phone, role: legacyUser.role, orgId: legacyUser.orgId, orgSlug: legacyUser.org?.slug ?? null };
 });
 
 /**

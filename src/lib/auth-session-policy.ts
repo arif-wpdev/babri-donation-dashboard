@@ -629,6 +629,25 @@ export function isPasswordlessEmployeeInvite(input: {
   return input.role === "ORG_USER" && input.phoneVerifiedAt === null && input.passwordHash === null;
 }
 
+export function getSimpleAccountStatus(input: {
+  disabledAt?: Date | null;
+  passwordHash: string | null;
+}) {
+  if (input.disabledAt) return "disabled" as const;
+  if (!input.passwordHash) return "password_needed" as const;
+  return "active" as const;
+}
+
+export function canAdminResetAccountPassword(input: {
+  actorRole: string;
+  actorOrgId: string | null;
+  targetRole: string;
+  targetOrgId: string | null;
+  targetOrganizationActive: boolean;
+}) {
+  return canDisableAdminManagedAccount(input);
+}
+
 export function isValidWebAuthnOriginConfig(originValue: string | undefined, rpID: string | undefined, production: boolean) {
   if (!originValue || !rpID) return false;
   try {
